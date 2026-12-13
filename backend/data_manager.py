@@ -89,7 +89,7 @@ class DataManager:
         return [
             {
                 "value": "longbridge",
-                "label": "Longbridge Hub（美股）",
+                "label": "Longbridge Hub（美股 / A股 / 港股）",
                 "available": True,
                 "kind": "online",
                 "supports_incremental_sync": False,
@@ -1014,7 +1014,7 @@ class DataManager:
             return None
 
     def get_stock_name(self, stock_code: str) -> str:
-        if str(stock_code).upper().endswith(".US"):
+        if str(stock_code).upper().endswith((".US", ".HK", ".SH", ".SZ")):
             return str(stock_code).upper()
         stock_code = self._normalize_stock_code(stock_code)
         if not self.stock_names:

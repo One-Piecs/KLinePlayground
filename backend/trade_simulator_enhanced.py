@@ -78,14 +78,18 @@ def calculate_trade_performance(trade_history):
 class TradeSimulatorEnhanced:
     """增强版交易模拟器，支持持仓汇总、佣金设置、bar ID记录等功能"""
     
-    def __init__(self, user: str, initial_capital: float, stock_code: str, market: str = "CN", users_dir: Optional[str] = None):
+    def __init__(self, user: str, initial_capital: float, stock_code: str, market: str = "CN", users_dir: Optional[str] = None, lot_size: Optional[int] = None):
         self.user = user
         self.stock_code = stock_code
         self.market = market
-        self.lot_size = 1 if market == "US" else 100
-        self.currency = "USD" if market == "US" else "CNY"
+        if market not in ("US", "HK", "CN"):
+            raise ValueError("Unsupported market")
+        if market == "HK" and (type(lot_size) is not int or lot_size <= 0):
+            raise ValueError("港股必须提供有效每手股数")
+        self.lot_size = lot_size if market == "HK" else (1 if market == "US" else 100)
+        self.currency = {"US": "USD", "HK": "HKD", "CN": "CNY"}[market]
         self.unit = "股" if market == "US" else "手"
-        self.currency_symbol = "$" if market == "US" else "¥"
+        self.currency_symbol = {"US": "$", "HK": "HK$", "CN": "¥"}[market]
         self.initial_capital = initial_capital
         self.current_capital = initial_capital
         self.current_price = 0.0
@@ -95,7 +99,7 @@ class TradeSimulatorEnhanced:
         self.commission_rate = 0.0003  # 万分之三佣金
         self.min_commission = 5.0      # 最低佣金5元
         self.stamp_tax_rate = 0.001    # 千分之一印花税（仅卖出）
-        if market == "US":
+        if market in ("US", "HK"):
             # Educational cash-only model; no broker-specific fees, settlement or PDT simulation.
             self.commission_rate = self.min_commission = self.stamp_tax_rate = 0.0
         
@@ -271,7 +275,7 @@ class TradeSimulatorEnhanced:
                 self.total_shares = total_shares
             
             # 添加持仓批次（T+1规则，次日才能卖出）
-            next_day = trade_date if self.market == 'US' else (pd.to_datetime(trade_date) + timedelta(days=1)).strftime('%Y-%m-%d')
+            next_day = trade_date if self.market in ('US', 'HK') else (pd.to_datetime(trade_date) + timedelta(days=1)).strftime('%Y-%m-%d')
             position_lot = {
                 'stock_code': self.stock_code,
                 'quantity': total_shares,
@@ -496,6 +500,7 @@ class TradeSimulatorEnhanced:
         
         return {
             'currency': self.currency,
+            'market': self.market,
             'lot_size': self.lot_size,
             'total_assets': total_assets,
             'available_cash': self.current_capital,
@@ -559,9 +564,10 @@ class TradeSimulatorEnhanced:
         return {
             'session_id': getattr(self, 'session_id', ''),
             'currency': self.currency,
+            'market': self.market,
             'lot_size': self.lot_size,
             'stock_code': stock_code,
-            'stock_name': f'股票{stock_code}',
+            'stock_name': getattr(self, 'stock_name', f'股票{stock_code}'),
             'start_date': start_date,
             'end_date': end_date,
             'initial_capital': self.initial_capital,

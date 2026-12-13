@@ -11,17 +11,38 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-NY = ZoneInfo("America/New_York")
+MARKET_ZONES = {"US": ZoneInfo("America/New_York"), "HK": ZoneInfo("Asia/Hong_Kong"), "CN": ZoneInfo("Asia/Shanghai")}
+REGULAR_SESSIONS = {"US": ((570, 960),), "HK": ((570, 720), (780, 960)), "CN": ((570, 690), (780, 900))}
 PERIODS = {"daily": "1d", "1m": "1m", "5m": "5m"}
 
 
 def normalize_symbol(value):
     symbol = str(value or "").strip().upper()
-    if "." not in symbol:
-        symbol += ".US"
-    if not re.fullmatch(r"[A-Z][A-Z0-9-]{0,14}\.US", symbol):
-        raise ValueError("Longbridge 首版仅支持美股，请输入 SOXL.US、AAPL.US 等完整代码")
-    return symbol
+    if not symbol.endswith((".US", ".HK", ".SH", ".SZ")):
+        if re.fullmatch(r"[0-9]{1,5}", symbol):
+            symbol += ".HK"
+        elif re.fullmatch(r"[0-9]{6}", symbol):
+            if symbol.startswith(("60", "68")):
+                symbol += ".SH"
+            elif symbol.startswith(("00", "30")):
+                symbol += ".SZ"
+            else:
+                raise ValueError("无法自动识别 A 股交易所，请输入完整 .SH 或 .SZ 代码")
+        elif re.fullmatch(r"[A-Z][A-Z0-9._-]{0,24}", symbol) and "." not in symbol:
+            symbol += ".US"
+    code, _, suffix = symbol.rpartition(".")
+    if suffix == "HK" and re.fullmatch(r"[0-9]{1,5}", code) and int(code) > 0:
+        return str(int(code)) + ".HK"
+    if suffix in ("SH", "SZ") and re.fullmatch(r"[0-9]{6}", code):
+        return symbol
+    if suffix == "US" and re.fullmatch(r"[A-Z][A-Z0-9._-]{0,24}", code):
+        return symbol
+    raise ValueError("请输入有效股票代码，如 SOXL.US、600519.SH、000001.SZ、700.HK")
+
+
+def market_of(symbol):
+    suffix = normalize_symbol(symbol).rsplit(".", 1)[1]
+    return "CN" if suffix in ("SH", "SZ") else suffix
 
 
 class LongbridgeProvider:
@@ -30,7 +51,27 @@ class LongbridgeProvider:
         self.token = token if token is not None else os.getenv("KLINE_LB_HUB_TOKEN", os.getenv("LB_HUB_API_TOKEN", ""))
         self.opener = opener or urlopen
 
+    def static_info(self, symbol):
+        """HK board lot size must come from security metadata, not a fixed assumption."""
+        symbol = normalize_symbol(symbol)
+        headers = {"Accept": "application/json"}
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
+        try:
+            url = self.base_url + "/v1/static?" + urlencode({"symbols": symbol})
+            with self.opener(Request(url, headers=headers), timeout=20) as response:
+                payload = json.load(response)
+            item = next(x for x in payload["items"] if x["symbol"] == symbol)
+            lot = item["lotSize"]
+            if type(lot) is not int or lot <= 0 or item.get("market") != "HK" or item.get("currency") != "HKD":
+                raise ValueError()
+            return {"lot_size": lot, "name": item.get("nameCn") or item.get("nameHk") or symbol}
+        except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError, TypeError, StopIteration, AttributeError):
+            raise ValueError("无法获得港股每手股数或港币标的信息，拒绝使用错误的交易单位") from None
+
     def _history(self, symbol, period, start, end):
+        market = market_of(symbol)
+        zone = MARKET_ZONES[market]
         query = urlencode(dict(symbol=symbol, period=period, adjust="none", session="intraday",
                                mode="date", start=start.isoformat(), end=end.isoformat(),
                                count=1000, contract="strict-v1"))
@@ -58,16 +99,18 @@ class LongbridgeProvider:
                 if isinstance(ts, bool) or not isinstance(ts, int):
                     raise ValueError()
                 utc = datetime.fromtimestamp(ts, timezone.utc)
-                local = utc.astimezone(NY)
+                local = utc.astimezone(zone)
                 # Daily bars may be represented as UTC calendar midnight or exchange-local midnight.
                 trading_day = (utc.date() if period == "1d" and utc.hour == utc.minute == utc.second == 0
                                else local.date())
                 if not start <= trading_day <= end:
                     continue
                 if period != "1d":
-                    if candle.get("session") != "Intraday" or local.weekday() >= 5 or not (570 <= local.hour * 60 + local.minute < 960):
+                    minute = local.hour * 60 + local.minute
+                    window = next((begin for begin, end_minute in REGULAR_SESSIONS[market] if begin <= minute < end_minute), None)
+                    if candle.get("session") != "Intraday" or local.weekday() >= 5 or window is None:
                         continue
-                    if local.second or (local.hour * 60 + local.minute - 570) % int(period[:-1]):
+                    if local.second or (minute - window) % int(period[:-1]):
                         raise ValueError()
                     stamp = pd.Timestamp(utc.replace(tzinfo=None))
                 else:
@@ -93,9 +136,9 @@ class LongbridgeProvider:
             start = date.fromisoformat(str(start_date))
         except ValueError:
             raise ValueError("请输入 YYYY-MM-DD 格式的起始日期") from None
-        today = today or datetime.now(NY).date()
+        today = today or datetime.now(MARKET_ZONES[market_of(symbol)]).date()
         if start >= today:
-            raise ValueError("请选择已结束的美股历史交易日")
+            raise ValueError("请选择已结束的当地历史交易日")
         period = PERIODS[interval]
         if interval == "daily":
             # A bounded date request, comfortably below the upstream 1000-bar cap.

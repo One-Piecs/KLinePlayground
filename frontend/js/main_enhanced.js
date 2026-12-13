@@ -22,13 +22,15 @@ let isShiftClicked = false;
 let isShiftKeyPressed = false;
 let currentTheme = localStorage.getItem('uiTheme') || 'light';
 let currentPeriod = 'daily';
-function isUS() { return (currentTraining?.currency || currentReportData?.currency) === 'USD'; }
-function moneySymbol() { return isUS() ? '$' : '¥'; }
-function lotSize() { return isUS() ? 1 : 100; }
+function trainingMeta() { return currentTraining || currentReportData || {}; }
+function isUS() { return trainingMeta().currency === 'USD'; }
+function isLongbridge() { return trainingMeta().data_source === 'longbridge'; }
+function moneySymbol() { return ({USD:'$', HKD:'HK$', CNY:'¥'})[trainingMeta().currency] || '¥'; }
+function lotSize() { return trainingMeta().lot_size || (isUS() ? 1 : 100); }
 function tradeUnit() { return isUS() ? '股' : '手'; }
 function isMinuteTraining() { return ['1m', '5m'].includes(currentTraining?.period); }
 function formatBarTime(time) {
-    return new Intl.DateTimeFormat('zh-CN', {timeZone: isMinuteTraining() ? 'America/New_York' : 'UTC', year:'numeric', month:'2-digit', day:'2-digit', ...(isMinuteTraining() ? {hour:'2-digit',minute:'2-digit',hourCycle:'h23'} : {})}).format(new Date(time * 1000));
+    return new Intl.DateTimeFormat('zh-CN', {timeZone: isMinuteTraining() ? ({US:'America/New_York', HK:'Asia/Hong_Kong', CN:'Asia/Shanghai'})[trainingMeta().market] || 'America/New_York' : 'UTC', year:'numeric', month:'2-digit', day:'2-digit', ...(isMinuteTraining() ? {hour:'2-digit',minute:'2-digit',hourCycle:'h23'} : {})}).format(new Date(time * 1000));
 }
 function updateLongbridgeSetup() {
     const enabled = document.getElementById('data-source')?.value === 'longbridge';
@@ -1763,7 +1765,7 @@ async function startTraining() {
             currentTraining = await response.json();
             updatePeriodBadge('daily');
             updateTradeUnits();
-            const adjustmentRadio = document.querySelector(`input[name="adjustment"][value="${isUS() ? 'none' : 'forward'}"]`);
+            const adjustmentRadio = document.querySelector(`input[name="adjustment"][value="${isLongbridge() ? 'none' : 'forward'}"]`);
             if (adjustmentRadio) adjustmentRadio.checked = true;
             currentReportData = null;
             hideTrainingSetup();
@@ -1862,7 +1864,7 @@ function initializeChart() {
             secondsVisible: false,
             tickMarkFormatter: (time) => {
                 const date = new Date(time * 1000);
-                return isUS() ? formatBarTime(time) : `${date.getFullYear()}/${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}`;
+                return isLongbridge() ? formatBarTime(time) : `${date.getFullYear()}/${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}`;
             }
         },
     });
@@ -1931,7 +1933,7 @@ function initializeChart() {
             visible: false,
             tickMarkFormatter: (time) => {
                 const date = new Date(time * 1000);
-                return isUS() ? formatBarTime(time) : `${date.getFullYear()}/${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}`;
+                return isLongbridge() ? formatBarTime(time) : `${date.getFullYear()}/${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}`;
             }
         },
     });
@@ -1985,7 +1987,7 @@ function initializeChart() {
             visible: false,
             tickMarkFormatter: (time) => {
                 const date = new Date(time * 1000);
-                return isUS() ? formatBarTime(time) : `${date.getFullYear()}/${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}`;
+                return isLongbridge() ? formatBarTime(time) : `${date.getFullYear()}/${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}`;
             }
         },
     });
@@ -2321,7 +2323,7 @@ function updateCurrentInfo(barData, progress) {
     const palette = getThemePalette();
 
     const date = new Date(barData.time * 1000);
-    const formattedDate = isUS() ? formatBarTime(barData.time) : `${date.getFullYear()}/${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}`;
+    const formattedDate = isLongbridge() ? formatBarTime(barData.time) : `${date.getFullYear()}/${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}`;
     document.getElementById('current-date').textContent = formattedDate;
     document.getElementById('current-price').textContent = `${moneySymbol()}${barData.close.toFixed(2)}`;
 
@@ -2753,7 +2755,7 @@ function changeIndicator() {
 // 复权设置
 async function updateAdjustment(targetRange = null) {
     const checkedAdjustment = document.querySelector('input[name="adjustment"]:checked');
-    const adjustment = isUS() ? 'none' : checkedAdjustment ? checkedAdjustment.value : 'forward';
+    const adjustment = isLongbridge() ? 'none' : checkedAdjustment ? checkedAdjustment.value : 'forward';
 
     const maQuery = maPeriods.join(',');
     try {
@@ -3475,7 +3477,7 @@ async function viewFullChart() {
     // Use session_id from report data if available, otherwise from currentTraining
     const trainingId = currentReportData ? currentReportData.session_id : currentTraining.id;
     if (!currentTraining) {
-        currentTraining = { id: trainingId, latestProgress: null, tradeMarkers: [], currency: currentReportData?.currency, period: currentReportData?.period };
+        currentTraining = { id: trainingId, latestProgress: null, tradeMarkers: [], currency: currentReportData?.currency, market: currentReportData?.market, lot_size: currentReportData?.lot_size, data_source: currentReportData?.data_source, period: currentReportData?.period };
     }
 
     const maQuery = maPeriods.join(',');

@@ -331,9 +331,16 @@ def start_training():
                 return jsonify({'error': '股票代码和起始日期不能为空'}), 400
         
         raw_data = None
+        market = "CN"
+        lot_size = None
+        stock_name = None
         if data_source == 'longbridge':
-            from backend.longbridge_provider import normalize_symbol
+            from backend.longbridge_provider import LongbridgeProvider, normalize_symbol, market_of
             stock_code = normalize_symbol(stock_code)
+            market = market_of(stock_code)
+            if market == "HK":
+                info = LongbridgeProvider().static_info(stock_code)
+                lot_size, stock_name = info["lot_size"], info["name"]
             raw_data = data_manager.get_longbridge_training_data(stock_code, start_date, period)
         else:
             validation_error = data_manager.get_training_validation_error(
@@ -344,11 +351,11 @@ def start_training():
         
         # 创建增强版K线处理器和交易模拟器
         kline_processor = KLineProcessorEnhanced(data_manager, stock_code, start_date, source=data_source, interval=period, raw_data=raw_data)
-        trade_simulator = TradeSimulatorEnhanced(user, initial_capital, stock_code, market='US' if data_source == 'longbridge' else 'CN', users_dir=users_dir_path)
+        trade_simulator = TradeSimulatorEnhanced(user, initial_capital, stock_code, market=market, users_dir=users_dir_path, lot_size=lot_size)
         
         # 获取用户设置并应用到交易模拟器
         user_config = user_manager.get_user_config(user)
-        if data_source != 'longbridge' and user_config and 'settings' in user_config:
+        if market == 'CN' and user_config and 'settings' in user_config:
             settings = user_config['settings']
             trade_simulator.set_commission_settings(
                 settings.get('commission_rate', 0.0003),
@@ -357,6 +364,7 @@ def start_training():
             )
         
         trade_simulator.session_id = training_id
+        trade_simulator.stock_name = stock_name or data_manager.get_stock_name(stock_code)
         if data_source == 'longbridge':
             current = kline_processor.get_current_bar()
             trade_simulator.update_current_price(current['close'], current['bar_id'])
@@ -364,6 +372,7 @@ def start_training():
         active_trainings[training_id] = {
             'user': user,
             'stock_code': stock_code,
+            'stock_name': trade_simulator.stock_name,
             'start_date': start_date,
             'kline_processor': kline_processor,
             'trade_simulator': trade_simulator,
@@ -383,6 +392,8 @@ def start_training():
             'data_source': data_source,
             'period': period,
             'currency': trade_simulator.currency,
+            'market': market,
+            'stock_name': trade_simulator.stock_name,
             'lot_size': trade_simulator.lot_size
         })
     except ValueError as e:
@@ -415,7 +426,7 @@ def get_training_data(training_id):
         ma_data = kline_processor.get_ma_data(ma_periods, view_period=view_period)
         
         # 获取股票名称
-        stock_name = data_manager.get_stock_name(training['stock_code'])
+        stock_name = training.get('stock_name') or data_manager.get_stock_name(training['stock_code'])
         
         # 获取进度信息
         progress = kline_processor.get_progress()
@@ -458,11 +469,12 @@ def next_bar(training_id):
             )
             
             report['period'] = training.get('period', 'daily')
+            report['data_source'] = training.get('data_source', 'akshare')
             # 保存训练记录
             session_data = {
                 'session_id': training_id,
                 'stock_code': training['stock_code'],
-                'stock_name': data_manager.get_stock_name(training['stock_code']),
+                'stock_name': training.get('stock_name') or data_manager.get_stock_name(training['stock_code']),
                 'start_date': training['start_date'],
                 'end_date': kline_processor.get_current_date(),
                 'mode': training['mode'],
@@ -620,7 +632,7 @@ def execute_trade(training_id):
             if training.get('status') == 'ended':
                 return jsonify({'error': '训练已结束'}), 400
             if type(quantity) is not int or quantity <= 0:
-                return jsonify({'error': '交易数量必须为正整数股'}), 400
+                return jsonify({'error': '交易数量必须为正整数（股或手，以市场为准）'}), 400
             if price_type != 'close':
                 return jsonify({'error': 'Longbridge 回放仅支持当前收盘价模拟成交'}), 400
         # 获取当前价格
@@ -746,12 +758,13 @@ def end_training(training_id):
             kline_processor.get_current_date()
         )
         report['period'] = training.get('period', 'daily')
+        report['data_source'] = training.get('data_source', 'akshare')
         
         # 保存训练记录
         session_data = {
             'session_id': training_id,
             'stock_code': training['stock_code'],
-            'stock_name': data_manager.get_stock_name(training['stock_code']),
+            'stock_name': training.get('stock_name') or data_manager.get_stock_name(training['stock_code']),
             'start_date': training['start_date'],
             'end_date': kline_processor.get_current_date(),
             'mode': training['mode'],
