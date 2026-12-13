@@ -78,9 +78,14 @@ def calculate_trade_performance(trade_history):
 class TradeSimulatorEnhanced:
     """增强版交易模拟器，支持持仓汇总、佣金设置、bar ID记录等功能"""
     
-    def __init__(self, user: str, initial_capital: float, stock_code: str):
+    def __init__(self, user: str, initial_capital: float, stock_code: str, market: str = "CN"):
         self.user = user
         self.stock_code = stock_code
+        self.market = market
+        self.lot_size = 1 if market == "US" else 100
+        self.currency = "USD" if market == "US" else "CNY"
+        self.unit = "股" if market == "US" else "手"
+        self.currency_symbol = "$" if market == "US" else "¥"
         self.initial_capital = initial_capital
         self.current_capital = initial_capital
         self.current_price = 0.0
@@ -90,6 +95,9 @@ class TradeSimulatorEnhanced:
         self.commission_rate = 0.0003  # 万分之三佣金
         self.min_commission = 5.0      # 最低佣金5元
         self.stamp_tax_rate = 0.001    # 千分之一印花税（仅卖出）
+        if market == "US":
+            # Educational cash-only model; no broker-specific fees, settlement or PDT simulation.
+            self.commission_rate = self.min_commission = self.stamp_tax_rate = 0.0
         
         # 持仓信息（汇总模式）
         self.total_shares = 0          # 总持股数
@@ -190,12 +198,12 @@ class TradeSimulatorEnhanced:
             return 0
         
         # 二分查找最大可买手数
-        left, right = 0, int(self.current_capital / (self.current_price * 100))
+        left, right = 0, int(self.current_capital / (self.current_price * self.lot_size))
         max_quantity = 0
         
         while left <= right:
             mid = (left + right) // 2
-            shares = mid * 100
+            shares = mid * self.lot_size
             amount = shares * self.current_price
             commission = self._calculate_commission(amount)
             total_cost = amount + commission
@@ -223,11 +231,11 @@ class TradeSimulatorEnhanced:
             if quantity > max_quantity:
                 return {
                     'success': False,
-                    'message': f'超过最大可买数量，最大可买 {max_quantity} 手'
+                    'message': f'超过最大可买数量，最大可买 {max_quantity} {self.unit}'
                 }
             
             # 计算交易金额
-            total_shares = quantity * 100
+            total_shares = quantity * self.lot_size
             amount = total_shares * price
             
             # 计算佣金
@@ -240,7 +248,7 @@ class TradeSimulatorEnhanced:
             if total_cost > self.current_capital:
                 return {
                     'success': False,
-                    'message': f'资金不足，需要 ¥{total_cost:.2f}，可用 ¥{self.current_capital:.2f}'
+                    'message': f'资金不足，需要 {self.currency_symbol}{total_cost:.2f}，可用 {self.currency_symbol}{self.current_capital:.2f}'
                 }
             
             # 执行买入
@@ -261,7 +269,7 @@ class TradeSimulatorEnhanced:
                 self.total_shares = total_shares
             
             # 添加持仓批次（T+1规则，次日才能卖出）
-            next_day = (pd.to_datetime(trade_date) + timedelta(days=1)).strftime('%Y-%m-%d')
+            next_day = trade_date if self.market == 'US' else (pd.to_datetime(trade_date) + timedelta(days=1)).strftime('%Y-%m-%d')
             position_lot = {
                 'stock_code': self.stock_code,
                 'quantity': total_shares,
@@ -285,7 +293,7 @@ class TradeSimulatorEnhanced:
                     last_trade['commission'] += commission
                     last_trade['net_amount'] += total_cost
                     # 重新计算平均价格
-                    last_trade['price'] = last_trade['amount'] / (last_trade['quantity'] * 100)
+                    last_trade['price'] = last_trade['amount'] / (last_trade['quantity'] * self.lot_size)
                     last_trade['timestamp'] = datetime.now().isoformat()
                     trade_record = last_trade
                     merged = True
@@ -313,7 +321,7 @@ class TradeSimulatorEnhanced:
             return {
                 'success': True,
                 'trade': trade_record,
-                'message': f'买入成功，成交 {quantity} 手，成本 ¥{total_cost:.2f}'
+                'message': f'买入成功，成交 {quantity} {self.unit}，成本 {self.currency_symbol}{total_cost:.2f}'
             }
         except Exception as e:
             return {
@@ -332,14 +340,14 @@ class TradeSimulatorEnhanced:
                 }
             
             # 计算实际股数
-            total_shares = quantity * 100
+            total_shares = quantity * self.lot_size
             
             # 检查可卖出股数（T+1规则）
             available_shares = self._get_available_shares(trade_date)
             if total_shares > available_shares:
                 return {
                     'success': False,
-                    'message': f'可卖出股数不足，可卖 {available_shares//100} 手，尝试卖出 {quantity} 手'
+                    'message': f'可卖出股数不足，可卖 {available_shares//self.lot_size} {self.unit}，尝试卖出 {quantity} {self.unit}'
                 }
             
             # 计算交易金额
@@ -370,7 +378,7 @@ class TradeSimulatorEnhanced:
                     last_trade['stamp_tax'] += stamp_tax
                     last_trade['net_amount'] += net_amount
                     # 重新计算平均价格
-                    last_trade['price'] = last_trade['amount'] / (last_trade['quantity'] * 100)
+                    last_trade['price'] = last_trade['amount'] / (last_trade['quantity'] * self.lot_size)
                     last_trade['timestamp'] = datetime.now().isoformat()
                     trade_record = last_trade
                     merged = True
@@ -397,7 +405,7 @@ class TradeSimulatorEnhanced:
             return {
                 'success': True,
                 'trade': trade_record,
-                'message': f'卖出成功，成交 {quantity} 手，净收入 ¥{net_amount:.2f}'
+                'message': f'卖出成功，成交 {quantity} {self.unit}，净收入 {self.currency_symbol}{net_amount:.2f}'
             }
         except Exception as e:
             return {
@@ -485,6 +493,8 @@ class TradeSimulatorEnhanced:
         available_shares = self._get_available_shares(trade_date)
         
         return {
+            'currency': self.currency,
+            'lot_size': self.lot_size,
             'total_assets': total_assets,
             'available_cash': self.current_capital,
             'position_value': pnl_info['market_value'],
@@ -546,6 +556,8 @@ class TradeSimulatorEnhanced:
         
         return {
             'session_id': getattr(self, 'session_id', ''),
+            'currency': self.currency,
+            'lot_size': self.lot_size,
             'stock_code': stock_code,
             'stock_name': f'股票{stock_code}',
             'start_date': start_date,

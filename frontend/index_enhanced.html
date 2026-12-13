@@ -185,7 +185,7 @@
                 <div id="specified-tab" class="tab-content active">
                     <div class="form-group">
                         <label>股票代码</label>
-                        <input type="text" id="stock-code" placeholder="例如: 000001">
+                        <input type="text" id="stock-code" placeholder="例如: 000001 或 SOXL.US">
                     </div>
                     <div class="form-group">
                         <label>起始日期</label>
@@ -221,13 +221,16 @@
                             <option value="xtdata">xtdata / XTQuant（本地）</option>
                             <option value="mootdx">mootdx（通达信协议）</option>
                             <option value="offline">本地离线数据</option>
+                            <option value="longbridge">Longbridge Hub（美股）</option>
                         </select>
+                        <p id="longbridge-note" class="helper-text hidden">美股指定模式；USD，按股交易、允许日内卖出，模拟手续费为零；仅不复权常规盘历史行情。分钟训练限所选交易日。</p>
                     </div>
-                    <div class="form-group hidden">
+                    <div class="form-group hidden" id="training-period-group">
                         <label>K线周期</label>
                         <select id="kline-period">
                             <option value="daily" selected>日K</option>
-                            <option value="weekly">周K</option>
+                            <option value="1m">1分钟</option>
+                            <option value="5m">5分钟</option>
                         </select>
                     </div>
                     <div class="form-group">
@@ -423,11 +426,11 @@
                     <h3>交易操作</h3>
                     <div class="trade-controls">
                         <div class="trade-input">
-                            <label>交易数量（手）</label>
+                            <label id="trade-unit-label">交易数量（手）</label>
                             <input type="number" id="trade-quantity" value="1" min="1" max="1">
                             <div class="max-quantity-info">
-                                最大可买 <span id="max-buy-quantity">0</span> 手
-                                最大可卖 <span id="max-sell-quantity">0</span> 手
+                                最大可买 <span id="max-buy-quantity">0</span> <span class="trade-unit">手</span>
+                                最大可卖 <span id="max-sell-quantity">0</span> <span class="trade-unit">手</span>
                                 <span id="max-quantity" class="hidden">0</span>
                             </div>
                         </div>

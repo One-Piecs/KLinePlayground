@@ -8,6 +8,8 @@ from typing import Dict, List, Optional, Tuple
 import akshare as ak
 import pandas as pd
 
+from longbridge_provider import LongbridgeProvider, normalize_symbol
+
 try:
     from xtquant import xtdata
 
@@ -79,9 +81,21 @@ class DataManager:
             print(f"加载股票列表失败: {e}")
             return self.download_stock_list()
 
+    def get_longbridge_training_data(self, stock_code, start_date, interval):
+        return LongbridgeProvider().load(stock_code, interval, start_date)
+
     def get_available_sources(self) -> List[Dict]:
         """返回当前可用数据源列表。"""
         return [
+            {
+                "value": "longbridge",
+                "label": "Longbridge Hub（美股）",
+                "available": True,
+                "kind": "online",
+                "supports_incremental_sync": False,
+                "supports_factor": False,
+                "description": "通过本地 Hub 加载历史日K/1m/5m，不需要直接连接券商。",
+            },
             {
                 "value": "akshare",
                 "label": "AKShare",
@@ -615,6 +629,8 @@ class DataManager:
         source: str,
         end_date: Optional[str] = None,
     ) -> Dict[str, Optional[pd.DataFrame]]:
+        if source == "longbridge":
+            raise ValueError("Longbridge 不使用 A 股缓存或离线补数接口")
         if source == "xtdata":
             return self._fetch_stock_bundle_xt(stock_code, start_date, end_date=end_date)
         if source == "mootdx":
@@ -923,6 +939,8 @@ class DataManager:
         interval: str = "daily",
     ) -> Optional[pd.DataFrame]:
         """获取股票 K 线数据，支持日K与周K。"""
+        if source == "longbridge":
+            raise ValueError("Longbridge 训练必须指定历史起始日期")
         stock_code = self._normalize_stock_code(stock_code)
         try:
             if source == "offline":
@@ -957,6 +975,8 @@ class DataManager:
         interval: str = "daily",
     ) -> Optional[pd.DataFrame]:
         """获取复权因子数据，周K会按周最后一个交易日聚合。"""
+        if source == "longbridge":
+            return None
         stock_code = self._normalize_stock_code(stock_code)
         try:
             if source == "offline":
@@ -994,6 +1014,8 @@ class DataManager:
             return None
 
     def get_stock_name(self, stock_code: str) -> str:
+        if str(stock_code).upper().endswith(".US"):
+            return str(stock_code).upper()
         stock_code = self._normalize_stock_code(stock_code)
         if not self.stock_names:
             self.load_stock_list()
@@ -1119,6 +1141,8 @@ class DataManager:
         force_full: bool = False,
     ) -> Dict:
         """将在线数据源按日期区间增量同步到离线目录。"""
+        if source == "longbridge":
+            raise ValueError("Longbridge 不支持 A 股离线目录补数")
         stock_code = self._normalize_stock_code(stock_code)
         if source == "offline":
             raise ValueError("离线数据不能作为在线补数源。")

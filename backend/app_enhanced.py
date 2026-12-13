@@ -301,6 +301,10 @@ def start_training():
         # 创建训练会话
         training_id = f"{user}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
         
+        if data_source == 'longbridge' and mode == 'random':
+            return jsonify({'error': 'Longbridge 首版仅支持指定模式'}), 400
+        if data_source != 'longbridge' and period != 'daily':
+            return jsonify({'error': '当前数据源仅支持日K训练'}), 400
         if mode == 'random':
             # 随机模式
             sector = data.get('sector', 'all')
@@ -324,23 +328,25 @@ def start_training():
             if not stock_code or not start_date:
                 return jsonify({'error': '股票代码和起始日期不能为空'}), 400
         
-        # 验证股票代码和日期
-        validation_error = data_manager.get_training_validation_error(
-            stock_code,
-            start_date,
-            source=data_source,
-            interval=period,
-        )
-        if validation_error:
-            return jsonify({'error': validation_error}), 400
+        raw_data = None
+        if data_source == 'longbridge':
+            from longbridge_provider import normalize_symbol
+            stock_code = normalize_symbol(stock_code)
+            raw_data = data_manager.get_longbridge_training_data(stock_code, start_date, period)
+        else:
+            validation_error = data_manager.get_training_validation_error(
+                stock_code, start_date, source=data_source, interval=period,
+            )
+            if validation_error:
+                return jsonify({'error': validation_error}), 400
         
         # 创建增强版K线处理器和交易模拟器
-        kline_processor = KLineProcessorEnhanced(data_manager, stock_code, start_date, source=data_source, interval=period)
-        trade_simulator = TradeSimulatorEnhanced(user, initial_capital, stock_code)
+        kline_processor = KLineProcessorEnhanced(data_manager, stock_code, start_date, source=data_source, interval=period, raw_data=raw_data)
+        trade_simulator = TradeSimulatorEnhanced(user, initial_capital, stock_code, market='US' if data_source == 'longbridge' else 'CN')
         
         # 获取用户设置并应用到交易模拟器
         user_config = user_manager.get_user_config(user)
-        if user_config and 'settings' in user_config:
+        if data_source != 'longbridge' and user_config and 'settings' in user_config:
             settings = user_config['settings']
             trade_simulator.set_commission_settings(
                 settings.get('commission_rate', 0.0003),
@@ -348,6 +354,7 @@ def start_training():
                 settings.get('stamp_tax_rate', 0.001)
             )
         
+        trade_simulator.session_id = training_id
         # 存储训练会话
         active_trainings[training_id] = {
             'user': user,
@@ -369,7 +376,9 @@ def start_training():
             'start_date': start_date,
             'mode': mode,
             'data_source': data_source,
-            'period': period
+            'period': period,
+            'currency': trade_simulator.currency,
+            'lot_size': trade_simulator.lot_size
         })
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
@@ -856,8 +865,8 @@ def sync_offline_data():
 
         if not stock_code:
             return jsonify({'error': '股票代码不能为空'}), 400
-        if source == 'offline':
-            return jsonify({'error': '请先选择在线数据源'}), 400
+        if source in ('offline', 'longbridge'):
+            return jsonify({'error': '请选择支持 A 股离线补数的在线数据源'}), 400
 
         result = data_manager.sync_offline_data(
             stock_code=stock_code,

@@ -14,18 +14,19 @@ class KLineProcessorEnhanced:
         start_date: str,
         source: str = "akshare",
         interval: str = "daily",
+        raw_data: Optional[pd.DataFrame] = None,
     ):
         self.data_manager = data_manager
         self.stock_code = stock_code
         self.source = source
         self.interval = interval
         self.start_date = pd.to_datetime(start_date)
-        self.adjustment_mode = "forward"
+        self.adjustment_mode = "none" if source == "longbridge" else "forward"
         self.factor_changed = False
 
-        self.raw_data = data_manager.get_stock_data(stock_code, source=source, interval=interval)
+        self.raw_data = raw_data.copy() if raw_data is not None else data_manager.get_stock_data(stock_code, source=source, interval=interval)
         self.factor_data = data_manager.get_factor_data(stock_code, source=source, interval=interval)
-        self.dividend_data = data_manager.get_dividend_data(stock_code)
+        self.dividend_data = None if source == "longbridge" else data_manager.get_dividend_data(stock_code)
 
         if self.raw_data is None or self.raw_data.empty:
             raise ValueError(f"无法获取股票 {stock_code} 的数据")
@@ -87,13 +88,15 @@ class KLineProcessorEnhanced:
     def set_adjustment(self, mode: str):
         if mode not in {"none", "forward", "backward", "dynamic_forward"}:
             raise ValueError(f"无效的复权模式: {mode}")
+        if self.source == "longbridge" and mode != "none":
+            raise ValueError("Longbridge 当前仅支持不复权行情")
         self.adjustment_mode = mode
 
     def get_current_bar_id(self) -> int:
         return self.current_index + self.bar_id_offset
 
     def _resample_view_frame(self, data: pd.DataFrame, view_period: str = "daily") -> pd.DataFrame:
-        if data is None or data.empty or view_period != "weekly":
+        if data is None or data.empty or view_period != "weekly" or self.interval in ("1m", "5m"):
             return data.reset_index(drop=True) if data is not None else pd.DataFrame()
 
         frame = data.copy().sort_values("date").set_index("date")
@@ -233,7 +236,8 @@ class KLineProcessorEnhanced:
     def get_current_date(self) -> Optional[str]:
         if self.current_index >= len(self.full_data):
             return None
-        return self.full_data.iloc[self.current_index]["date"].strftime("%Y-%m-%d")
+        fmt = "%Y-%m-%d %H:%M:%S" if self.interval in ("1m", "5m") else "%Y-%m-%d"
+        return self.full_data.iloc[self.current_index]["date"].strftime(fmt)
 
     def get_previous_close(self) -> Optional[float]:
         if self.current_index <= 0:

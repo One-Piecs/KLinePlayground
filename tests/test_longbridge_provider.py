@@ -1,0 +1,47 @@
+import io
+import json
+import os
+import sys
+import unittest
+from datetime import date, datetime, timezone
+from urllib.parse import parse_qs, urlsplit
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
+from longbridge_provider import LongbridgeProvider, normalize_symbol
+
+
+class ProviderTests(unittest.TestCase):
+    def test_symbols(self):
+        self.assertEqual(normalize_symbol("soxl"), "SOXL.US")
+        for bad in ("700.HK", "../a", "000001", "AAPL/US"):
+            with self.assertRaises(ValueError):
+                normalize_symbol(bad)
+
+    def test_minute_history_no_current_day_and_no_future(self):
+        queries = []
+        def opener(req, timeout):
+            q = {k:v[0] for k,v in parse_qs(urlsplit(req.full_url).query).items()}
+            queries.append(q)
+            self.assertEqual(req.get_header("Authorization"), "Bearer token")
+            day = date.fromisoformat(q["start"])
+            # EST regular session opening
+            ts = int(datetime(day.year,day.month,day.day,14,30,tzinfo=timezone.utc).timestamp())
+            rows = [dict(time=ts+i*60,open=10,high=11,low=9,close=10,volume=100,session="Intraday") for i in range(100)]
+            return io.BytesIO(json.dumps(dict(symbol=q["symbol"],period=q["period"],adjust="none",session="intraday",contract="strict-v1",candles=rows)).encode())
+        provider = LongbridgeProvider(token="token", opener=opener)
+        frame = provider.load("SOXL.US","1m","2026-12-08",today=date(2026,12,9))
+        self.assertEqual(len(frame),180)
+        self.assertEqual(str(frame.iloc[-1].date), "2026-12-08 16:09:00")
+        self.assertEqual(len(queries),2)
+        self.assertTrue(all(q["contract"]=="strict-v1" for q in queries))
+        with self.assertRaises(ValueError):
+            provider.load("SOXL","1m","2026-12-09",today=date(2026,12,9))
+
+    def test_cap_is_rejected(self):
+        def opener(req, timeout):
+            return io.BytesIO(json.dumps(dict(symbol="SOXL.US",period="1d",adjust="none",session="intraday",contract="strict-v1",metadata={"atCap":True},candles=[])).encode())
+        with self.assertRaisesRegex(ValueError,"上限"):
+            LongbridgeProvider(opener=opener).load("SOXL","daily","2026-12-01",today=date(2026,12,9))
+
+if __name__ == "__main__":
+    unittest.main()

@@ -148,3 +148,17 @@ pip install -r requirements.txt
 
 本项目仅供学习和投研交流使用，不构成任何投资建议。如需商用请联系作者。
 **投资有风险，入市需谨慎。**
+
+
+## Longbridge Hub 美股历史训练（实验性）
+
+通过 [longbridge-hub](https://github.com/One-Piecs/longbridge-hub) 只读访问历史 K 线，无需另开 Longbridge WebSocket，也不需要在浏览器保存券商密钥。先启动 Hub，并确认其已启用 `strict-v1` 历史契约。启动本项目之前配置：
+
+```bash
+export KLINE_LB_HUB_URL=http://127.0.0.1:44130
+export KLINE_LB_HUB_TOKEN=your_hub_api_token
+```
+
+在新建训练 → 指定模式 → Longbridge Hub，输入 SOXL.US（亦可输入 SOXL）、历史日期并选择日K、1m 或 5m。分钟模式仅回放所选历史交易日的常规盘，另取最多 80 根预热 K 线；日K取起始日期前 180 日至之后最多 365 日的历史，并排除当前美东日期。日K支持原有周K视图。分钟图显示美东时间；后端分钟交易时间以 UTC 保存。行情不复权，价格单位 USD，模拟以股为单位，可同日买卖，零手续费，不模拟 PDT、交收、滑点、公司行为或真实券商费用。盲盒、盘前盘后夜盘、港股、A股 Longbridge、持久行情缓存及实时行情不在本次范围内。历史数据可能因权限、停牌或供应商缺口而不完整，不填造 K 线；遇到契约、配额、封顶、无效行或冲突行时报错。旧 A 股离线目录不会被写入。
+
+测试：`python -m unittest discover -s tests -p 'test_longbridge*.py'`。
