@@ -303,8 +303,8 @@ def start_training():
         
         if data_source == 'longbridge' and mode == 'random':
             return jsonify({'error': 'Longbridge 首版仅支持指定模式'}), 400
-        if data_source != 'longbridge' and period != 'daily':
-            return jsonify({'error': '当前数据源仅支持日K训练'}), 400
+        if data_source != 'longbridge' and period not in ('daily', 'weekly'):
+            return jsonify({'error': '当前数据源仅支持日K或周K训练'}), 400
         if mode == 'random':
             # 随机模式
             sector = data.get('sector', 'all')
@@ -355,6 +355,9 @@ def start_training():
             )
         
         trade_simulator.session_id = training_id
+        if data_source == 'longbridge':
+            current = kline_processor.get_current_bar()
+            trade_simulator.update_current_price(current['close'], current['bar_id'])
         # 存储训练会话
         active_trainings[training_id] = {
             'user': user,
@@ -444,6 +447,7 @@ def next_bar(training_id):
         has_next = kline_processor.next_bar()
         
         if not has_next:
+            training['status'] = 'ended'
             # 训练结束，生成报告
             report = trade_simulator.generate_report(
                 training['stock_code'],
@@ -451,6 +455,7 @@ def next_bar(training_id):
                 kline_processor.get_current_date()
             )
             
+            report['period'] = training.get('period', 'daily')
             # 保存训练记录
             session_data = {
                 'session_id': training_id,
@@ -550,6 +555,8 @@ def get_full_data(training_id):
         kline_processor = training['kline_processor']
         view_period = request.args.get('view_period', 'daily')
         
+        if training.get('data_source') == 'longbridge' and training.get('status') != 'ended':
+            return jsonify({'error': '训练结束后才能查看完整行情'}), 403
         kline_data = kline_processor.get_full_data(view_period=view_period)
         
         # 获取均线周期参数
@@ -607,6 +614,13 @@ def execute_trade(training_id):
         trade_simulator = training['trade_simulator']
         kline_processor = training['kline_processor']
         
+        if training.get('data_source') == 'longbridge':
+            if training.get('status') == 'ended':
+                return jsonify({'error': '训练已结束'}), 400
+            if type(quantity) is not int or quantity <= 0:
+                return jsonify({'error': '交易数量必须为正整数股'}), 400
+            if price_type != 'close':
+                return jsonify({'error': 'Longbridge 回放仅支持当前收盘价模拟成交'}), 400
         # 获取当前价格
         current_bar = kline_processor.get_current_bar()
         current_price = current_bar['open'] if price_type == 'open' else current_bar['close']
@@ -729,6 +743,7 @@ def end_training(training_id):
             training['start_date'],
             kline_processor.get_current_date()
         )
+        report['period'] = training.get('period', 'daily')
         
         # 保存训练记录
         session_data = {
@@ -782,6 +797,10 @@ def reset_training(training_id):
         
         # 重置交易模拟器
         training['trade_simulator'].reset()
+        if training.get('data_source') == 'longbridge':
+            training.pop('status', None)
+            current = training['kline_processor'].get_current_bar()
+            training['trade_simulator'].update_current_price(current['close'], current['bar_id'])
         
         return jsonify({'message': '训练已重置'})
     except Exception as e:

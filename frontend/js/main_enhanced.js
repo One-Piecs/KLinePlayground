@@ -91,7 +91,7 @@ function updatePeriodBadge(period) {
     currentPeriod = period || 'daily';
     const badge = document.getElementById('current-period');
     if (badge) {
-        badge.textContent = currentPeriod === 'weekly' ? '周K' : '日K';
+        badge.textContent = isMinuteTraining() ? currentTraining.period : currentPeriod === 'weekly' ? '周K' : '日K';
     }
     document.querySelectorAll('.view-period-btn').forEach((button) => {
         button.classList.toggle('active', button.dataset.period === currentPeriod);
@@ -526,6 +526,7 @@ const API_BASE = '/api';
 document.addEventListener('DOMContentLoaded', function () {
     initializeApp();
     setupEventListeners();
+    document.getElementById('data-source')?.addEventListener('change', updateLongbridgeSetup);
     setupKeyboardShortcuts();
 });
 
@@ -585,6 +586,7 @@ async function loadDataSources() {
         availableDataSources = payload.sources || [];
         hydrateDataSourceSelect('data-source', true);
         hydrateDataSourceSelect('sync-source', false);
+        updateLongbridgeSetup();
     } catch (error) {
         console.error('加载数据源列表失败:', error);
     }
@@ -1687,6 +1689,7 @@ async function refreshTrainingView(options = {}) {
 }
 
 async function switchViewPeriod(period) {
+    if (isMinuteTraining()) return;
     const nextPeriod = period === 'weekly' ? 'weekly' : 'daily';
     if (currentPeriod === nextPeriod) {
         updatePeriodBadge(nextPeriod);
@@ -1714,7 +1717,8 @@ async function startTraining() {
     const isRandomMode = document.querySelector('.tab-btn.active').dataset.tab === 'random';
     const initialCapital = parseFloat(document.getElementById('initial-capital').value);
     const dataSource = document.getElementById('data-source').value || 'akshare';
-    const period = 'daily';
+    const period = dataSource === 'longbridge' ? document.getElementById('kline-period').value : 'daily';
+    if (dataSource === 'longbridge' && isRandomMode) { alert('Longbridge 首版仅支持指定模式'); return; }
 
     let trainingConfig = {
         user: currentUser,
@@ -1757,7 +1761,10 @@ async function startTraining() {
 
         if (response.ok) {
             currentTraining = await response.json();
-            currentTraining.period = 'daily';
+            updatePeriodBadge('daily');
+            updateTradeUnits();
+            const adjustmentRadio = document.querySelector(`input[name="adjustment"][value="${isUS() ? 'none' : 'forward'}"]`);
+            if (adjustmentRadio) adjustmentRadio.checked = true;
             currentReportData = null;
             hideTrainingSetup();
             document.getElementById('report-interface').classList.add('hidden');
@@ -1768,7 +1775,7 @@ async function startTraining() {
 
             // 在所有内容加载完毕后，自动触发一次 nextBar
             // 我们加一个小的延时，确保图表渲染完成，视觉效果更平滑
-            setTimeout(() => {
+            if (dataSource !== 'longbridge') setTimeout(() => {
                 nextBar();
             }, 100); // 100毫秒的延时
 
@@ -1845,7 +1852,7 @@ function initializeChart() {
                 const month = ('0' + (date.getUTCMonth() + 1)).slice(-2); // 月份从0开始
                 const day = ('0' + date.getUTCDate()).slice(-2);
 
-                return `${year}年${month}月${day}日`;
+                return isMinuteTraining() ? formatBarTime(businessDay) : `${year}年${month}月${day}日`;
             },
             locale: 'zh-CN',
         },
@@ -2314,7 +2321,7 @@ function updateCurrentInfo(barData, progress) {
     const palette = getThemePalette();
 
     const date = new Date(barData.time * 1000);
-    const formattedDate = `${date.getFullYear()}/${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}`;
+    const formattedDate = isUS() ? formatBarTime(barData.time) : `${date.getFullYear()}/${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}`;
     document.getElementById('current-date').textContent = formattedDate;
     document.getElementById('current-price').textContent = `${moneySymbol()}${barData.close.toFixed(2)}`;
 
@@ -2746,7 +2753,7 @@ function changeIndicator() {
 // 复权设置
 async function updateAdjustment(targetRange = null) {
     const checkedAdjustment = document.querySelector('input[name="adjustment"]:checked');
-    const adjustment = checkedAdjustment ? checkedAdjustment.value : 'forward';
+    const adjustment = isUS() ? 'none' : checkedAdjustment ? checkedAdjustment.value : 'forward';
 
     const maQuery = maPeriods.join(',');
     try {
@@ -3468,7 +3475,7 @@ async function viewFullChart() {
     // Use session_id from report data if available, otherwise from currentTraining
     const trainingId = currentReportData ? currentReportData.session_id : currentTraining.id;
     if (!currentTraining) {
-        currentTraining = { id: trainingId, latestProgress: null, tradeMarkers: [] };
+        currentTraining = { id: trainingId, latestProgress: null, tradeMarkers: [], currency: currentReportData?.currency, period: currentReportData?.period };
     }
 
     const maQuery = maPeriods.join(',');
