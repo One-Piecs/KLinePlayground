@@ -78,7 +78,7 @@ def calculate_trade_performance(trade_history):
 class TradeSimulatorEnhanced:
     """增强版交易模拟器，支持持仓汇总、佣金设置、bar ID记录等功能"""
     
-    def __init__(self, user: str, initial_capital: float, stock_code: str, market: str = "CN"):
+    def __init__(self, user: str, initial_capital: float, stock_code: str, market: str = "CN", users_dir: Optional[str] = None):
         self.user = user
         self.stock_code = stock_code
         self.market = market
@@ -112,7 +112,9 @@ class TradeSimulatorEnhanced:
         self.trade_history = []
         
         # 数据库连接
-        self.db_path = f'../users/{user}/trade_records.db'
+        if users_dir is None:
+            users_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'users')
+        self.db_path = os.path.join(users_dir, user, 'trade_records.db')
         self._init_database()
     
     def _init_database(self):

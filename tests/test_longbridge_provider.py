@@ -6,8 +6,8 @@ import unittest
 from datetime import date, datetime, timezone
 from urllib.parse import parse_qs, urlsplit
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
-from longbridge_provider import LongbridgeProvider, normalize_symbol
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+from backend.longbridge_provider import LongbridgeProvider, normalize_symbol
 
 
 class ProviderTests(unittest.TestCase):

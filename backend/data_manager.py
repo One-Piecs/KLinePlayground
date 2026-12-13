@@ -8,7 +8,7 @@ from typing import Dict, List, Optional, Tuple
 import akshare as ak
 import pandas as pd
 
-from longbridge_provider import LongbridgeProvider, normalize_symbol
+from backend.longbridge_provider import LongbridgeProvider
 
 try:
     from xtquant import xtdata

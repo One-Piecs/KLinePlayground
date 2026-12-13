@@ -10,8 +10,10 @@ import sqlite3
 import pandas as pd
 import numpy as np
 
-# 添加当前目录到Python路径
-sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+# 直接运行脚本时也能解析 backend 包；与当前工作目录无关。
+_source_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _source_root not in sys.path:
+    sys.path.insert(0, _source_root)
 
 from backend.data_manager import DataManager
 from backend.kline_processor_enhanced import KLineProcessorEnhanced
@@ -330,7 +332,7 @@ def start_training():
         
         raw_data = None
         if data_source == 'longbridge':
-            from longbridge_provider import normalize_symbol
+            from backend.longbridge_provider import normalize_symbol
             stock_code = normalize_symbol(stock_code)
             raw_data = data_manager.get_longbridge_training_data(stock_code, start_date, period)
         else:
@@ -342,7 +344,7 @@ def start_training():
         
         # 创建增强版K线处理器和交易模拟器
         kline_processor = KLineProcessorEnhanced(data_manager, stock_code, start_date, source=data_source, interval=period, raw_data=raw_data)
-        trade_simulator = TradeSimulatorEnhanced(user, initial_capital, stock_code, market='US' if data_source == 'longbridge' else 'CN')
+        trade_simulator = TradeSimulatorEnhanced(user, initial_capital, stock_code, market='US' if data_source == 'longbridge' else 'CN', users_dir=users_dir_path)
         
         # 获取用户设置并应用到交易模拟器
         user_config = user_manager.get_user_config(user)
