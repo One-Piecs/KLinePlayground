@@ -931,8 +931,8 @@ def health_check():
 
 if __name__ == '__main__':
     # 确保数据目录存在
-    os.makedirs('../data', exist_ok=True)
-    os.makedirs('../users', exist_ok=True)
+    os.makedirs(data_dir_path, exist_ok=True)
+    os.makedirs(users_dir_path, exist_ok=True)
     
     # 启动Flask应用
     app.run(host='0.0.0.0', port=5000, debug=True)
