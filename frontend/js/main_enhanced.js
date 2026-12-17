@@ -22,6 +22,27 @@ let isShiftClicked = false;
 let isShiftKeyPressed = false;
 let currentTheme = localStorage.getItem('uiTheme') || 'light';
 let currentPeriod = 'daily';
+function trainingMeta() { return currentTraining || currentReportData || {}; }
+function isUS() { return trainingMeta().currency === 'USD'; }
+function isLongbridge() { return trainingMeta().data_source === 'longbridge'; }
+function moneySymbol() { return ({USD:'$', HKD:'HK$', CNY:'¥'})[trainingMeta().currency] || '¥'; }
+function lotSize() { return trainingMeta().lot_size || (isUS() ? 1 : 100); }
+function tradeUnit() { return isUS() ? '股' : '手'; }
+function isMinuteTraining() { return ['1m', '5m'].includes(currentTraining?.period); }
+function formatBarTime(time) {
+    return new Intl.DateTimeFormat('zh-CN', {timeZone: isMinuteTraining() ? ({US:'America/New_York', HK:'Asia/Hong_Kong', CN:'Asia/Shanghai'})[trainingMeta().market] || 'America/New_York' : 'UTC', year:'numeric', month:'2-digit', day:'2-digit', ...(isMinuteTraining() ? {hour:'2-digit',minute:'2-digit',hourCycle:'h23'} : {})}).format(new Date(time * 1000));
+}
+function updateLongbridgeSetup() {
+    const enabled = document.getElementById('data-source')?.value === 'longbridge';
+    document.getElementById('training-period-group')?.classList.toggle('hidden', !enabled);
+    document.getElementById('longbridge-note')?.classList.toggle('hidden', !enabled);
+    if (!enabled) document.getElementById('kline-period').value = 'daily';
+}
+function updateTradeUnits() {
+    document.getElementById('trade-unit-label').textContent = `交易数量（${tradeUnit()}）`;
+    document.querySelectorAll('.trade-unit').forEach(el => el.textContent = tradeUnit());
+    document.querySelectorAll('.view-period-btn[data-period="weekly"]').forEach(el => el.disabled = isMinuteTraining());
+}
 let availableDataSources = [];
 let latestRenderedKlineData = [];
 let trainingSetupReturnScreen = 'main';
@@ -72,7 +93,7 @@ function updatePeriodBadge(period) {
     currentPeriod = period || 'daily';
     const badge = document.getElementById('current-period');
     if (badge) {
-        badge.textContent = currentPeriod === 'weekly' ? '周K' : '日K';
+        badge.textContent = isMinuteTraining() ? currentTraining.period : currentPeriod === 'weekly' ? '周K' : '日K';
     }
     document.querySelectorAll('.view-period-btn').forEach((button) => {
         button.classList.toggle('active', button.dataset.period === currentPeriod);
@@ -507,6 +528,7 @@ const API_BASE = '/api';
 document.addEventListener('DOMContentLoaded', function () {
     initializeApp();
     setupEventListeners();
+    document.getElementById('data-source')?.addEventListener('change', updateLongbridgeSetup);
     setupKeyboardShortcuts();
 });
 
@@ -566,6 +588,7 @@ async function loadDataSources() {
         availableDataSources = payload.sources || [];
         hydrateDataSourceSelect('data-source', true);
         hydrateDataSourceSelect('sync-source', false);
+        updateLongbridgeSetup();
     } catch (error) {
         console.error('加载数据源列表失败:', error);
     }
@@ -1668,6 +1691,7 @@ async function refreshTrainingView(options = {}) {
 }
 
 async function switchViewPeriod(period) {
+    if (isMinuteTraining()) return;
     const nextPeriod = period === 'weekly' ? 'weekly' : 'daily';
     if (currentPeriod === nextPeriod) {
         updatePeriodBadge(nextPeriod);
@@ -1695,7 +1719,8 @@ async function startTraining() {
     const isRandomMode = document.querySelector('.tab-btn.active').dataset.tab === 'random';
     const initialCapital = parseFloat(document.getElementById('initial-capital').value);
     const dataSource = document.getElementById('data-source').value || 'akshare';
-    const period = 'daily';
+    const period = dataSource === 'longbridge' ? document.getElementById('kline-period').value : 'daily';
+    if (dataSource === 'longbridge' && isRandomMode) { alert('Longbridge 首版仅支持指定模式'); return; }
 
     let trainingConfig = {
         user: currentUser,
@@ -1738,7 +1763,10 @@ async function startTraining() {
 
         if (response.ok) {
             currentTraining = await response.json();
-            currentTraining.period = 'daily';
+            updatePeriodBadge('daily');
+            updateTradeUnits();
+            const adjustmentRadio = document.querySelector(`input[name="adjustment"][value="${isLongbridge() ? 'none' : 'forward'}"]`);
+            if (adjustmentRadio) adjustmentRadio.checked = true;
             currentReportData = null;
             hideTrainingSetup();
             document.getElementById('report-interface').classList.add('hidden');
@@ -1749,7 +1777,7 @@ async function startTraining() {
 
             // 在所有内容加载完毕后，自动触发一次 nextBar
             // 我们加一个小的延时，确保图表渲染完成，视觉效果更平滑
-            setTimeout(() => {
+            if (dataSource !== 'longbridge') setTimeout(() => {
                 nextBar();
             }, 100); // 100毫秒的延时
 
@@ -1826,7 +1854,7 @@ function initializeChart() {
                 const month = ('0' + (date.getUTCMonth() + 1)).slice(-2); // 月份从0开始
                 const day = ('0' + date.getUTCDate()).slice(-2);
 
-                return `${year}年${month}月${day}日`;
+                return isMinuteTraining() ? formatBarTime(businessDay) : `${year}年${month}月${day}日`;
             },
             locale: 'zh-CN',
         },
@@ -1836,7 +1864,7 @@ function initializeChart() {
             secondsVisible: false,
             tickMarkFormatter: (time) => {
                 const date = new Date(time * 1000);
-                return `${date.getFullYear()}/${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}`;
+                return isLongbridge() ? formatBarTime(time) : `${date.getFullYear()}/${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}`;
             }
         },
     });
@@ -1905,7 +1933,7 @@ function initializeChart() {
             visible: false,
             tickMarkFormatter: (time) => {
                 const date = new Date(time * 1000);
-                return `${date.getFullYear()}/${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}`;
+                return isLongbridge() ? formatBarTime(time) : `${date.getFullYear()}/${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}`;
             }
         },
     });
@@ -1959,7 +1987,7 @@ function initializeChart() {
             visible: false,
             tickMarkFormatter: (time) => {
                 const date = new Date(time * 1000);
-                return `${date.getFullYear()}/${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}`;
+                return isLongbridge() ? formatBarTime(time) : `${date.getFullYear()}/${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}`;
             }
         },
     });
@@ -2295,18 +2323,18 @@ function updateCurrentInfo(barData, progress) {
     const palette = getThemePalette();
 
     const date = new Date(barData.time * 1000);
-    const formattedDate = `${date.getFullYear()}/${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}`;
+    const formattedDate = isLongbridge() ? formatBarTime(barData.time) : `${date.getFullYear()}/${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}`;
     document.getElementById('current-date').textContent = formattedDate;
-    document.getElementById('current-price').textContent = `¥${barData.close.toFixed(2)}`;
+    document.getElementById('current-price').textContent = `${moneySymbol()}${barData.close.toFixed(2)}`;
 
     // 显示当前bar ID
     document.getElementById('current-bar-id').textContent = `Bar ID: ${barData.bar_id || 'N/A'}`;
 
     // 更新当日详情
-    document.getElementById('open-price').textContent = `¥${barData.open.toFixed(2)}`;
-    document.getElementById('high-price').textContent = `¥${barData.high.toFixed(2)}`;
-    document.getElementById('low-price').textContent = `¥${barData.low.toFixed(2)}`;
-    document.getElementById('close-price').textContent = `¥${barData.close.toFixed(2)}`;
+    document.getElementById('open-price').textContent = `${moneySymbol()}${barData.open.toFixed(2)}`;
+    document.getElementById('high-price').textContent = `${moneySymbol()}${barData.high.toFixed(2)}`;
+    document.getElementById('low-price').textContent = `${moneySymbol()}${barData.low.toFixed(2)}`;
+    document.getElementById('close-price').textContent = `${moneySymbol()}${barData.close.toFixed(2)}`;
 
     // 更新成交量
     if (barData.volume !== undefined) {
@@ -2727,7 +2755,7 @@ function changeIndicator() {
 // 复权设置
 async function updateAdjustment(targetRange = null) {
     const checkedAdjustment = document.querySelector('input[name="adjustment"]:checked');
-    const adjustment = checkedAdjustment ? checkedAdjustment.value : 'forward';
+    const adjustment = isLongbridge() ? 'none' : checkedAdjustment ? checkedAdjustment.value : 'forward';
 
     const maQuery = maPeriods.join(',');
     try {
@@ -2867,16 +2895,16 @@ async function updateAccountInfo() {
         const response = await fetch(`${API_BASE}/training/${currentTraining.id}/account`);
         const account = await response.json();
 
-        document.getElementById('total-assets').textContent = `¥${account.total_assets.toLocaleString()}`;
-        document.getElementById('available-cash').textContent = `¥${account.available_cash.toLocaleString()}`;
-        document.getElementById('position-value').textContent = `¥${account.position_value.toLocaleString()}`;
-        document.getElementById('floating-pnl').textContent = `¥${account.floating_pnl.toLocaleString()}`;
+        document.getElementById('total-assets').textContent = `${moneySymbol()}${account.total_assets.toLocaleString()}`;
+        document.getElementById('available-cash').textContent = `${moneySymbol()}${account.available_cash.toLocaleString()}`;
+        document.getElementById('position-value').textContent = `${moneySymbol()}${account.position_value.toLocaleString()}`;
+        document.getElementById('floating-pnl').textContent = `${moneySymbol()}${account.floating_pnl.toLocaleString()}`;
         document.getElementById('floating-pnl').style.color = account.floating_pnl > 0 ? '#ff4d4f' : account.floating_pnl < 0 ? '#008000' : '#000000';
 
         // 更新最大可交易数量
         document.getElementById('max-buy-quantity').textContent = account.max_buyable_quantity;
         if (account.position_summary) {
-            let max_sell_qty = account.position_summary.available_shares / 100
+            let max_sell_qty = account.position_summary.available_shares / lotSize()
             document.getElementById('max-sell-quantity').textContent = max_sell_qty;
             document.getElementById('trade-quantity').max = Math.max(account.max_buyable_quantity, max_sell_qty);
         }
@@ -2923,9 +2951,9 @@ async function updateTradeHistory() {
                 </div>
                 <div class="trade-details">
                     <div>Bar ID: ${trade.bar_id}</div>
-                    <div>数量: ${trade.quantity} 手</div>
-                    <div>价格: ¥${trade.price.toFixed(2)}</div>
-                    <div>金额: ¥${trade.net_amount.toFixed(2)}</div>
+                    <div>数量: ${trade.quantity} ${tradeUnit()}</div>
+                    <div>价格: ${moneySymbol()}${trade.price.toFixed(2)}</div>
+                    <div>金额: ${moneySymbol()}${trade.net_amount.toFixed(2)}</div>
                 </div>
             `;
             container.appendChild(tradeItem);
@@ -2994,19 +3022,19 @@ function updatePositionInfo(positionSummary) {
         <div class="position-summary">
             <div class="position-item">
                 <span>总持股:</span>
-                <span>${(positionSummary.total_shares / 100).toFixed(2).toLocaleString()} 手</span>
+                <span>${(positionSummary.total_shares / lotSize()).toFixed(2).toLocaleString()} ${tradeUnit()}</span>
             </div>
             <div class="position-item">
                 <span>可卖:</span>
-                <span>${(positionSummary.available_shares / 100).toFixed(2).toLocaleString()} 手</span>
+                <span>${(positionSummary.available_shares / lotSize()).toFixed(2).toLocaleString()} ${tradeUnit()}</span>
             </div>
             <div class="position-item">
                 <span>成本价:</span>
-                <span>¥${positionSummary.average_cost.toFixed(2)}</span>
+                <span>${moneySymbol()}${positionSummary.average_cost.toFixed(2)}</span>
             </div>
             <div class="position-item">
                 <span>现价:</span>
-                <span>¥${positionSummary.current_price.toFixed(2)}</span>
+                <span>${moneySymbol()}${positionSummary.current_price.toFixed(2)}</span>
             </div>
             <div class="position-item">
                 <span>盈亏:</span>
@@ -3058,7 +3086,7 @@ async function forceLiquidatePosition() {
             // 3. 如果有可卖的股票，就卖掉它们
             if (availableShares > 0) {
                 console.log(`检测到可卖持仓 ${availableShares} 股，正在执行卖出...`);
-                const sellQuantity = Math.floor(availableShares / 100); // 转换为“手”
+                const sellQuantity = Math.floor(availableShares / lotSize()); // 转换为“手”
 
                 const sellResponse = await fetch(`${API_BASE}/training/${currentTraining.id}/trade`, {
                     method: 'POST',
@@ -3191,8 +3219,8 @@ function updateReportSummary(parentElement, report) {
     const summaryItems = new Map([
         ['股票代码:', report.stock_code],
         ['训练期间:', `${report.start_date} 至 ${report.end_date}`],
-        ['初始资金:', `¥${report.initial_capital.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}`],
-        ['最终资产:', `¥${report.final_capital.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}`],
+        ['初始资金:', `${moneySymbol()}${report.initial_capital.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}`],
+        ['最终资产:', `${moneySymbol()}${report.final_capital.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}`],
         ['总交易次数:', `${report.total_trades} 次`],
         ['交易胜率:', `${(report.trade_win_rate || 0).toFixed(2)}%`]
     ]);
@@ -3274,11 +3302,11 @@ function createTradeDetailsTable(parentElement, tradeDetails) {
             <td>${trade.bar_id}</td>
             <td>${trade.date}</td>
             <td class="${trade.action}">${isBuy ? '买入' : '卖出'}</td>
-            <td>¥${trade.price.toFixed(2)}</td>
+            <td>${moneySymbol()}${trade.price.toFixed(2)}</td>
             <td>${trade.quantity}</td>
-            <td>${isBuy ? '-' : ''}¥${trade.amount.toFixed(2)}</td>
-            <td>-¥${totalFee.toFixed(2)}</td>
-            <td>${profit >= 0 ? '¥' : '-¥'}${Math.abs(profit).toFixed(2)}</td>
+            <td>${isBuy ? '-' : ''}${moneySymbol()}${trade.amount.toFixed(2)}</td>
+            <td>-${moneySymbol()}${totalFee.toFixed(2)}</td>
+            <td>${profit >= 0 ? moneySymbol() : '-' + moneySymbol()}${Math.abs(profit).toFixed(2)}</td>
         `;
 
         // 累加合计值
@@ -3297,9 +3325,9 @@ function createTradeDetailsTable(parentElement, tradeDetails) {
     totalRow.className = 'total-row'; // 添加样式类以便高亮
     totalRow.innerHTML = `
         <td colspan="5"><strong>合计</strong></td>
-        <td><strong>¥${totals.totalAmount.toFixed(2)}</strong></td>
-        <td><strong>-¥${totals.totalCommission.toFixed(2)}</strong></td>
-        <td><strong>${totals.totalProfit >= 0 ? '¥' : '-¥'}${Math.abs(totals.totalProfit).toFixed(2)}</strong></td>
+        <td><strong>${moneySymbol()}${totals.totalAmount.toFixed(2)}</strong></td>
+        <td><strong>-${moneySymbol()}${totals.totalCommission.toFixed(2)}</strong></td>
+        <td><strong>${totals.totalProfit >= 0 ? moneySymbol() : '-' + moneySymbol()}${Math.abs(totals.totalProfit).toFixed(2)}</strong></td>
     `;
 }
 
@@ -3449,7 +3477,7 @@ async function viewFullChart() {
     // Use session_id from report data if available, otherwise from currentTraining
     const trainingId = currentReportData ? currentReportData.session_id : currentTraining.id;
     if (!currentTraining) {
-        currentTraining = { id: trainingId, latestProgress: null, tradeMarkers: [] };
+        currentTraining = { id: trainingId, latestProgress: null, tradeMarkers: [], currency: currentReportData?.currency, market: currentReportData?.market, lot_size: currentReportData?.lot_size, data_source: currentReportData?.data_source, period: currentReportData?.period };
     }
 
     const maQuery = maPeriods.join(',');
@@ -3492,7 +3520,7 @@ function formatNumber(num) {
 }
 
 function formatCurrency(num) {
-    return `¥${num.toLocaleString()}`;
+    return `${moneySymbol()}${num.toLocaleString()}`;
 }
 
 function formatPercent(num) {

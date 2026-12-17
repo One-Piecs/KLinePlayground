@@ -148,3 +148,21 @@ pip install -r requirements.txt
 
 本项目仅供学习和投研交流使用，不构成任何投资建议。如需商用请联系作者。
 **投资有风险，入市需谨慎。**
+
+
+## Longbridge Hub 三市场历史训练（实验性）
+
+通过 [longbridge-hub](https://github.com/One-Piecs/longbridge-hub) 只读访问历史 K 线，无需另开 Longbridge WebSocket，也不需要在浏览器保存券商密钥。先启动 Hub，并确认其已启用 `strict-v1` 历史契约。启动本项目之前配置：
+
+```bash
+export KLINE_LB_HUB_URL=http://127.0.0.1:44130
+export KLINE_LB_HUB_TOKEN=your_hub_api_token
+```
+
+在新建训练 → 指定模式 → Longbridge Hub，输入 SOXL.US、600519.SH、000001.SZ 或 700.HK（可自动识别常见无后缀代码）、历史日期并选择日K、1m 或 5m。分钟模式仅回放所选历史交易日的常规盘，另取最多 80 根预热 K 线；日K取起始日期前 180 日至之后最多 365 日的历史，并排除市场当前日期。日K支持原有周K视图。分钟图显示交易所当地时间；后端分钟交易时间以 UTC 保存。行情不复权。美股 USD 按股，港股 HKD 按静态接口返回每手股数，均允许同日买卖且暂为零手续费；沪深 A 股 CNY 按100股一手、股票 T+1，沿用原有可配置费用模型。A 股特殊板块申报规则、ETF 特殊回转规则、港股碎股及真实费用、交收、滑点和公司行为尚未模拟。历史记录跨币种汇总仍需完善。盲盒、盘前盘后夜盘、北交所、持久行情缓存及实时行情不在本次范围内。历史数据可能因权限、停牌或供应商缺口而不完整，不填造 K 线；遇到契约、配额、封顶、无效行或冲突行时报错。旧 A 股离线目录不会被写入。
+
+测试：`python -m unittest discover -s tests -p 'test_longbridge*.py'`。
+
+### 启动方式（macOS / Linux）
+
+在项目根目录执行 `python -m backend.app_enhanced`，打开 http://127.0.0.1:5000。也可从根目录执行 `python backend/app_enhanced.py`，或进入 backend 后执行 `python app_enhanced.py`。交易记录路径固定在项目 users 目录，不依赖启动时的工作目录。
